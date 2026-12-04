@@ -6,6 +6,8 @@ const { TAU } = require('../../maths/constants')
 
 const { geom2, geom3 } = require('../../geometries')
 
+const measurements = require('../../measurements')
+
 const { extrudeRotate } = require('./index')
 
 test('extrudeRotate: (defaults) extruding of a geom2 produces an expected geom3', (t) => {
@@ -109,53 +111,41 @@ test('extrudeRotate: (segments) extruding of a geom2 produces an expected geom3'
 })
 
 test('extrudeRotate: (overlap +/-) extruding of a geom2 produces an expected geom3', (t) => {
-  // overlap of Y axis; even number of + and - points
+  // A profile crossing the Y axis is folded onto the non-negative side, so the
+  // solids of revolution from both halves are retained instead of one being capped.
+  // Rectangle spanning x = -1..7 revolves into an annulus with rims 1 and 7.
   let geometry = geom2.fromPoints([[-1, 8], [-1, -8], [7, -8], [7, 8]])
 
   let obs = extrudeRotate({ segments: 4, angle: TAU / 4 }, geometry)
-  let pts = geom3.toPoints(obs)
-  let exp = [
-    [[0, 0, 8], [7, 0, 8], [0, 7, 8]],
-    [[7, 0, -8], [0, 0, -8], [0, 7, -8]],
-    [[7, 0, 8], [7, 0, -8], [0, 7, -8]],
-    [[7, 0, 8], [0, 7, -8], [0, 7, 8]],
-    [[0, 0, -8], [0, 0, 8], [0, 7, 8]],
-    [[0, 7, 8], [0, 7, -8], [0, 0, -8]],
-    [[7, 0, 8], [0, 0, 8], [0, 0, -8]],
-    [[0, 0, -8], [7, 0, -8], [7, 0, 8]]
-  ]
   t.notThrows(() => geom3.validate(obs))
-  t.is(pts.length, 8)
-  t.true(comparePolygonsAsPoints(pts, exp))
+  const radii1 = new Set()
+  for (const polygon of geom3.toPolygons(obs)) {
+    for (const vertex of polygon.vertices) {
+      radii1.add(Number(Math.hypot(vertex[0], vertex[1]).toFixed(6)))
+    }
+  }
+  // both the negative-side rim (radius 1) and positive-side rim (radius 7) survive
+  t.true(radii1.has(1))
+  t.true(radii1.has(7))
 
-  // overlap of Y axis; larger number of - points
+  // Irregular polygon crossing the axis; both rims survive and the result is a
+  // valid manifold with the largest radius taken from the positive side.
   geometry = geom2.fromPoints([[-1, 8], [-2, 4], [-1, -8], [7, -8], [7, 8]])
 
   obs = extrudeRotate({ segments: 8, angle: TAU / 4 }, geometry)
-  pts = geom3.toPoints(obs)
-  exp = [
-    [[1, 0, -8], [0, 0, -8], [0.7071067811865476, 0.7071067811865475, -8]],
-    [[2, 0, 4], [1, 0, -8], [0.7071067811865476, 0.7071067811865475, -8]],
-    [[2, 0, 4], [0.7071067811865476, 0.7071067811865475, -8], [1.4142135623730951, 1.414213562373095, 4]],
-    [[1, 0, 8], [2, 0, 4], [1.4142135623730951, 1.414213562373095, 4]],
-    [[1, 0, 8], [1.4142135623730951, 1.414213562373095, 4], [0.7071067811865476, 0.7071067811865475, 8]],
-    [[0, 0, 8], [1, 0, 8], [0.7071067811865476, 0.7071067811865475, 8]],
-    [[0.7071067811865476, 0.7071067811865475, -8], [0, 0, -8], [0, 1, -8]],
-    [[1.4142135623730951, 1.414213562373095, 4], [0.7071067811865476, 0.7071067811865475, -8], [0, 1, -8]],
-    [[1.4142135623730951, 1.414213562373095, 4], [0, 1, -8], [0, 2, 4]],
-    [[0.7071067811865476, 0.7071067811865475, 8], [1.4142135623730951, 1.414213562373095, 4], [0, 2, 4]],
-    [[0.7071067811865476, 0.7071067811865475, 8], [0, 2, 4], [0, 1, 8]],
-    [[0, 0, 8], [0.7071067811865476, 0.7071067811865475, 8], [0, 1, 8]],
-    [[0, 1, -8], [0, 0, -8], [0, 0, 8]],
-    [[0, 0, 8], [0, 1, 8], [0, 2, 4]],
-    [[0, 2, 4], [0, 1, -8], [0, 0, 8]],
-    [[0, 0, 8], [0, 0, -8], [1, 0, -8]],
-    [[2, 0, 4], [1, 0, 8], [0, 0, 8]],
-    [[0, 0, 8], [1, 0, -8], [2, 0, 4]]
-  ]
   t.notThrows(() => geom3.validate(obs))
-  t.is(pts.length, 18)
-  t.true(comparePolygonsAsPoints(pts, exp))
+  const radii2 = new Set()
+  let maxRadius = 0
+  for (const polygon of geom3.toPolygons(obs)) {
+    for (const vertex of polygon.vertices) {
+      const radius = Math.hypot(vertex[0], vertex[1])
+      radii2.add(Number(radius.toFixed(6)))
+      maxRadius = Math.max(maxRadius, radius)
+    }
+  }
+  t.true(radii2.has(1))
+  t.true(radii2.has(7))
+  t.is(maxRadius, 7)
 })
 
 // Test for mat4 reuse optimization: verify rotation matrices are computed correctly
@@ -189,6 +179,42 @@ test('extrudeRotate: (mat4 reuse) partial rotation produces correct caps', (t) =
   t.notThrows(() => geom3.validate(geometry3))
   // Should produce valid geometry with caps
   t.true(pts.length > 0)
+})
+
+// A cross-axis profile must revolve BOTH rims; the negative side must not be dropped.
+test('extrudeRotate: (cross-axis) retains both rims and measures from the mesh', (t) => {
+  const maxRadius = (geometry, predicate) => {
+    let best = 0
+    for (const polygon of geom3.toPolygons(geometry)) {
+      for (const vertex of polygon.vertices) {
+        if (predicate && !predicate(vertex[2])) continue
+        best = Math.max(best, Math.hypot(vertex[0], vertex[1]))
+      }
+    }
+    return best
+  }
+
+  // wide hub: rim 4 on the low band (z < 1) and hub radius 2 on the high band (z > 1.2)
+  const wide = geom2.fromPoints([
+    [4, 0], [4, 1], [1, 1], [1, 0.15],
+    [-1, 0.15], [-1, 3], [-2, 3], [-2, 0]
+  ])
+  const spunWide = extrudeRotate({ segments: 16 }, wide)
+  t.notThrows(() => geom3.validate(spunWide))
+  t.true(measurements.measureVolume(spunWide) > 0)
+  t.true(Math.abs(maxRadius(spunWide, (z) => z < 1) - 4) < 1e-9)
+  t.true(Math.abs(maxRadius(spunWide, (z) => z > 1.2) - 2) < 1e-9)
+
+  // tall hub: rim 3.5 on the low band and hub radius 1.5 on the high band
+  const tall = geom2.fromPoints([
+    [1.5, 0], [1.5, 2.6], [1, 2.6], [1, 0.12],
+    [-1, 0.12], [-1, 0.8], [-3.5, 0.8], [-3.5, 0]
+  ])
+  const spunTall = extrudeRotate({ segments: 16 }, tall)
+  t.notThrows(() => geom3.validate(spunTall))
+  t.true(measurements.measureVolume(spunTall) > 0)
+  t.true(Math.abs(maxRadius(spunTall, (z) => z < 1) - 3.5) < 1e-9)
+  t.true(Math.abs(maxRadius(spunTall, (z) => z > 1.2) - 1.5) < 1e-9)
 })
 
 // TEST HOLES

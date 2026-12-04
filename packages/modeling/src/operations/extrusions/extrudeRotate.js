@@ -1,11 +1,11 @@
 const { TAU } = require('../../maths/constants')
 const mat4 = require('../../maths/mat4')
 
-const { mirrorX } = require('../transforms/mirror')
-
 const geom2 = require('../../geometries/geom2')
 
 const slice = require('./slice')
+
+const foldToAxis = require('./foldToAxis')
 
 const extrudeFromSlices = require('./extrudeFromSlices')
 
@@ -16,7 +16,9 @@ const extrudeFromSlices = require('./extrudeFromSlices')
  * @param {Number} [options.angle=TAU] - angle of the extrusion (RADIANS)
  * @param {Number} [options.startAngle=0] - start angle of the extrusion (RADIANS)
  * @param {String} [options.overflow='cap'] - what to do with points outside of bounds (+ / - x) :
- * defaults to capping those points to 0
+ * defaults to capping those points to 0. Profiles spanning both sides of the axis are
+ * folded onto the non-negative side and united exactly, so both rims of a cross-axis
+ * profile are revolved instead of being discarded.
  * @param {Number} [options.segments=12] - number of segments of the extrusion
  * @param {geom2} geometry - the geometry to extrude
  * @returns {geom3} the extruded geometry
@@ -63,39 +65,18 @@ const extrudeRotate = (options, geometry) => {
   // console.log(segments)
 
   // convert geometry to an array of sides, easier to deal with
-  let shapeSides = geom2.toSides(geometry)
+  const shapeSides = geom2.toSides(geometry)
   if (shapeSides.length === 0) throw new Error('the given geometry cannot be empty')
-
-
-
 
   const pointsWithNegativeX = shapeSides.filter((s) => (s[0][0] < 0))
   const pointsWithPositiveX = shapeSides.filter((s) => (s[0][0] >= 0))
   const arePointsWithNegAndPosX = pointsWithNegativeX.length > 0 && pointsWithPositiveX.length > 0
 
+  // A profile crossing the rotation axis produces a solid from each side.
+  // Fold the negative side onto the positive side and unite both exactly, so
+  // neither rim is lost. Profiles on a single side pass through unchanged.
   if (arePointsWithNegAndPosX && overflow === 'cap') {
-    if (pointsWithNegativeX.length > pointsWithPositiveX.length) {
-      shapeSides = shapeSides.map((side) => {
-        let point0 = side[0]
-        let point1 = side[1]
-        point0 = [Math.min(point0[0], 0), point0[1]]
-        point1 = [Math.min(point1[0], 0), point1[1]]
-        return [point0, point1]
-      })
-      // recreate the geometry from the (-) capped points
-      geometry = geom2.create(shapeSides)
-      geometry = mirrorX(geometry)
-    } else if (pointsWithPositiveX.length >= pointsWithNegativeX.length) {
-      shapeSides = shapeSides.map((side) => {
-        let point0 = side[0]
-        let point1 = side[1]
-        point0 = [Math.max(point0[0], 0), point0[1]]
-        point1 = [Math.max(point1[0], 0), point1[1]]
-        return [point0, point1]
-      })
-      // recreate the geometry from the (+) capped points
-      geometry = geom2.create(shapeSides)
-    }
+    geometry = foldToAxis(geometry)
   }
 
   const rotationPerSlice = totalRotation / segments
